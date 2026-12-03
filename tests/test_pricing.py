@@ -97,8 +97,8 @@ class PricingTest(unittest.TestCase):
 
     def test_confirmed_order_unchanged(self):
         store = make_store(self.tmp, ["SS008", "LS075"])
-        revision = store.update_draft({"code": "SS008", "qty": 2, "revision": store.state()["revision"]})["revision"]
-        revision = store.update_draft({"code": "LS075", "qty": 1, "revision": revision})["revision"]
+        revision = store.update_draft({"code": "SS008", "size": "L", "qty": 2, "revision": store.state()["revision"]})["revision"]
+        revision = store.update_draft({"code": "LS075", "size": "L", "qty": 1, "revision": revision})["revision"]
         order_id = store.confirm({"revision": revision})["id"]
         before = store.order(order_id)
 

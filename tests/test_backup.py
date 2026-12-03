@@ -13,7 +13,7 @@ from unittest import mock
 import app
 import ledger_backup
 from ledger_backup import backup_ledger
-from tests.helpers import tiny_jpeg
+from tests.helpers import LEGACY_SCHEMA, tiny_jpeg
 
 
 def count(path, table):
@@ -34,7 +34,7 @@ class BackupTest(unittest.TestCase):
         jpeg = tiny_jpeg()
         digest = hashlib.sha256(jpeg).hexdigest()
         with closing(sqlite3.connect(self.db)) as con:
-            con.executescript(app.SCHEMA)
+            con.executescript(LEGACY_SCHEMA)
             with con:
                 con.execute("INSERT INTO photos VALUES(?,?)", (digest, jpeg))
                 con.executemany("INSERT INTO products VALUES(?,?,?,?,?)", [

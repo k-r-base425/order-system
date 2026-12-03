@@ -3,9 +3,11 @@
 const $ = selector => document.querySelector(selector);
 const $$ = selector => Array.from(document.querySelectorAll(selector));
 const dialog = $("#dialog");
-const state = {products: [], draft: {}, orders: [], revision: null, price_classes: []};
+const state = {products: [], draft: [], orders: [], revision: null, price_classes: []};
+const SIZES = ["L", "XL"];
 let productsByCode = new Map();
 let sleeveFilter = "";
+let sortOrder = "code";
 let editMode = "replace";
 let busy = false;
 let initialized = false;
@@ -22,6 +24,30 @@ function sleeveChip(code) {
   return code.startsWith("SS")
     ? '<span class="chip">半袖</span>'
     : '<span class="chip long">長袖</span>';
+}
+
+function sizeChip(size) {
+  return size
+    ? `<span class="chip size">${escapeHtml(size)}</span>`
+    : '<span class="chip unsized">サイズ未指定</span>';
+}
+
+function draftQty(code, size) {
+  return state.draft.find(line => line.code === code && line.size === size)?.qty || 0;
+}
+
+// 商品名の「（」より前をバンド名として扱う。例：Nirvana（ニルヴァーナ）→ Nirvana
+function bandName(name) {
+  return name.split("（")[0].trim();
+}
+
+const bandCollator = new Intl.Collator("ja", {numeric: true, sensitivity: "base"});
+
+// state.products は品番順。バンド名順でも同じバンド内は品番順を保つ（安定ソート）。
+function sortProducts(products) {
+  return sortOrder === "band"
+    ? [...products].sort((a, b) => bandCollator.compare(bandName(a.name), bandName(b.name)))
+    : products;
 }
 
 function message(text, error = false) {
@@ -181,25 +207,26 @@ function fold(value) {
 
 function renderCards() {
   const query = fold($("#search").value);
-  const shown = state.products.filter(product =>
+  const shown = sortProducts(state.products.filter(product =>
     product.code.startsWith(sleeveFilter) &&
-    fold(product.code + " " + product.name).includes(query));
+    fold(product.code + " " + product.name).includes(query)));
   $("#product-count").textContent = query || sleeveFilter
     ? shown.length + " / " + state.products.length + " 商品"
     : "全 " + state.products.length + " 商品";
   $("#cards").innerHTML = shown.length ? shown.map(product => {
     const code = escapeHtml(product.code);
-    const count = state.draft[product.code] || 0;
+    const picked = state.draft.filter(line => line.code === product.code)
+      .map(line => (line.size || "未指定") + " " + line.qty + " 点").join("・");
     return `<button class="card" data-product="${code}" aria-label="${code} ${escapeHtml(product.name)} の詳細">
       <img class="photo" loading="lazy" decoding="async" src="${escapeHtml(product.image)}" alt="">
-      ${count ? `<span class="selected">${count} 点選択中</span>` : ""}
+      ${picked ? `<span class="selected">${escapeHtml(picked)} 選択中</span>` : ""}
       <span class="card-info"><span class="card-code"><strong class="code">${code}</strong>${sleeveChip(code)}</span>
       <span class="item-name">${escapeHtml(product.name)}</span></span></button>`;
   }).join("") : '<p class="empty">該当する商品はありません。</p>';
 }
 
 function cartItems() {
-  return Object.entries(state.draft).map(([code, qty]) => ({...productsByCode.get(code), qty}));
+  return state.draft.map(line => ({...productsByCode.get(line.code), ...line}));
 }
 
 function sumQty(items) {
@@ -213,15 +240,19 @@ function renderCart() {
   $("#review").disabled = !lines.length;
   $("#cart-lines").innerHTML = lines.length ? lines.map(item => {
     const code = escapeHtml(item.code);
-    return `<div class="cart-row" data-code="${code}">
+    const name = code + (item.size ? " " + escapeHtml(item.size) : "");
+    // サイズ未指定の旧下書きは点数を変えられない。削除してサイズを選び直す。
+    const locked = item.size ? "" : "disabled";
+    return `<div class="cart-row" data-code="${code}" data-size="${escapeHtml(item.size)}">
       <img src="${escapeHtml(item.image)}" alt="${code} の写真">
-      <div><div class="line-info"><strong class="code">${code}</strong>${sleeveChip(code)}</div>
+      <div><div class="line-info"><strong class="code">${code}</strong>${sizeChip(item.size)}${sleeveChip(code)}</div>
       <div class="item-name">${escapeHtml(item.name)}</div>
+      ${item.size ? "" : '<div class="unsized-note">削除して、サイズを選んで追加し直してください。</div>'}
       <div class="line-controls"><div class="stepper">
-        <button data-cart="minus" aria-label="${code} を1点減らす" ${item.qty <= 1 ? "disabled" : ""}>−</button>
-        <button class="count-button" data-cart="edit" aria-label="${code} の点数を変更">${item.qty} 点</button>
-        <button data-cart="plus" aria-label="${code} を1点増やす" ${item.qty >= 99999 ? "disabled" : ""}>＋</button>
-      </div><button class="remove" data-cart="remove" aria-label="${code} を削除">削除</button></div></div></div>`;
+        <button data-cart="minus" aria-label="${name} を1点減らす" ${item.qty <= 1 ? "disabled" : locked}>−</button>
+        <button class="count-button" data-cart="edit" aria-label="${name} の点数を変更">${item.qty} 点</button>
+        <button data-cart="plus" aria-label="${name} を1点増やす" ${item.qty >= 99999 ? "disabled" : locked}>＋</button>
+      </div><button class="remove" data-cart="remove" aria-label="${name} を削除">削除</button></div></div></div>`;
   }).join("") : '<p class="empty">商品を選んで点数を入力してください。</p>';
 }
 
@@ -249,17 +280,32 @@ function showDialog(title, content) {
   dialog.scrollTop = 0;
 }
 
-function showProduct(code) {
+function showProduct(code, size) {
   const item = productsByCode.get(code);
   if (!item) return;
-  const existing = state.draft[code] || 0;
+  // 指定がなければ、カートにある最初のサイズ、なければ L を選んだ状態で開く。
+  let selectedSize = SIZES.includes(size) ? size
+    : SIZES.find(value => draftQty(code, value)) || SIZES[0];
   showDialog("商品詳細", `
     <img class="dialog-photo" src="${escapeHtml(item.image)}" alt="${escapeHtml(code)} の写真">
     <div class="detail-heading"><strong class="code">${escapeHtml(code)}</strong>${sleeveChip(code)}</div>
     <div>${escapeHtml(item.name)}</div>
-    <form id="select-product"><label class="qty-label">注文点数
-      <input id="quantity" type="number" inputmode="numeric" step="1" min="1" max="99999" required value="${existing || 1}">
-    </label><button class="primary" type="submit">${existing ? "点数を更新" : "カートに追加"}</button></form>`);
+    <form id="select-product"><fieldset class="size-field"><legend>サイズ</legend>
+      <div class="pills" role="group" aria-label="サイズ">${SIZES.map(value =>
+        `<button type="button" data-size="${value}" aria-pressed="false">${value}</button>`).join("")}</div>
+    </fieldset><label class="qty-label">注文点数
+      <input id="quantity" type="number" inputmode="numeric" step="1" min="1" max="99999" required>
+    </label><button class="primary" id="save-product" type="submit"></button></form>`);
+  const sizeButtons = $$("#select-product [data-size]");
+  const selectSize = value => {
+    selectedSize = value;
+    const existing = draftQty(code, value);
+    sizeButtons.forEach(button => button.setAttribute("aria-pressed", button.dataset.size === value));
+    $("#quantity").value = existing || 1;
+    $("#save-product").textContent = existing ? value + " の点数を更新" : value + " をカートに追加";
+  };
+  sizeButtons.forEach(button => button.onclick = () => selectSize(button.dataset.size));
+  selectSize(selectedSize);
   $("#select-product").addEventListener("submit", event => {
     event.preventDefault();
     const qty = $("#quantity").valueAsNumber;
@@ -267,16 +313,17 @@ function showProduct(code) {
       message("点数は1以上の整数で入力してください。", true);
       return;
     }
+    const chosen = selectedSize;
     run(async () => {
-      await saveQty(code, qty);
+      await saveQty(code, chosen, qty);
       dialog.close();
-      message(code + " を " + qty + " 点で保存しました。");
+      message(code + "（" + chosen + "）を " + qty + " 点で保存しました。");
     });
   });
 }
 
-async function saveQty(code, qty) {
-  const result = await api("/api/draft", {code, qty, revision: state.revision});
+async function saveQty(code, size, qty) {
+  const result = await api("/api/draft", {code, size, qty, revision: state.revision});
   state.draft = result.draft;
   state.revision = result.revision;
   renderCart();
@@ -286,7 +333,7 @@ async function saveQty(code, qty) {
 function orderLines(items) {
   return items.map(item =>
     `<div class="order-row"><img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.code)} の写真">
-      <div><div class="line-info"><strong class="code">${escapeHtml(item.code)}</strong>${sleeveChip(item.code)}</div>
+      <div><div class="line-info"><strong class="code">${escapeHtml(item.code)}</strong>${item.size ? sizeChip(item.size) : ""}${sleeveChip(item.code)}</div>
       <div class="item-name">${escapeHtml(item.name)}</div></div><strong>${item.qty} 点</strong></div>`
   ).join("");
 }
@@ -298,9 +345,11 @@ function totalRow(total) {
 function reviewDraft() {
   const items = cartItems();
   if (!items.length) return;
-  showDialog("注文内容の確認", orderLines(items) + totalRow(sumQty(items)) +
-    `<p class="muted">この内容を注文履歴に保存します。</p>
-    <div class="dialog-actions"><button id="confirm-order" class="primary">注文を確定して保存</button>
+  const unsized = items.some(item => !item.size);
+  showDialog("注文内容の確認", orderLines(items.map(item => ({...item, size: item.size || "サイズ未指定"}))) + totalRow(sumQty(items)) +
+    (unsized ? '<p class="unsized-note">サイズ未指定の商品があります。カートで削除し、サイズを選んで追加し直してください。</p>'
+      : '<p class="muted">この内容を注文履歴に保存します。</p>') +
+    `<div class="dialog-actions"><button id="confirm-order" class="primary" ${unsized ? "disabled" : ""}>注文を確定して保存</button>
     <button id="back" class="secondary">カートへ戻る</button></div>`);
   $("#back").onclick = () => dialog.close();
   $("#confirm-order").onclick = () => run(async () => {
@@ -457,6 +506,10 @@ $$("[data-sleeve]").forEach(button => button.onclick = () => {
   renderCards();
 });
 $("#search").oninput = renderCards;
+$("#sort").onchange = () => {
+  sortOrder = $("#sort").value;
+  renderCards();
+};
 $("#cards").onclick = event => {
   const button = event.target.closest("[data-product]");
   if (button) showProduct(button.dataset.product);
@@ -464,11 +517,12 @@ $("#cards").onclick = event => {
 $("#cart-lines").onclick = event => {
   const button = event.target.closest("[data-cart]");
   if (!button) return;
-  const code = button.closest("[data-code]").dataset.code;
+  const row = button.closest("[data-code]");
+  const {code, size} = row.dataset;
   const action = button.dataset.cart;
-  if (action === "edit") { showProduct(code); return; }
-  const qty = action === "remove" ? 0 : state.draft[code] + (action === "plus" ? 1 : -1);
-  run(() => saveQty(code, qty));
+  if (action === "edit") { showProduct(code, size); return; }
+  const qty = action === "remove" ? 0 : draftQty(code, size) + (action === "plus" ? 1 : -1);
+  run(() => saveQty(code, size, qty));
 };
 $("#history-list").onclick = event => {
   const button = event.target.closest("[data-order]");

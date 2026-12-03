@@ -6,6 +6,34 @@ from PIL import Image
 
 import app
 
+# サイズ列を追加する前（2026-12-03 以前）の台帳。移行の検証に使う。
+LEGACY_SCHEMA = """
+CREATE TABLE IF NOT EXISTS photos (
+ digest TEXT PRIMARY KEY, jpeg BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS products (
+ code TEXT PRIMARY KEY, sleeve TEXT NOT NULL, number INTEGER NOT NULL,
+ name TEXT NOT NULL, image TEXT NOT NULL REFERENCES photos(digest),
+ UNIQUE(sleeve,number)
+);
+CREATE TABLE IF NOT EXISTS draft (
+ code TEXT PRIMARY KEY REFERENCES products(code), qty INTEGER NOT NULL CHECK (qty>0)
+);
+CREATE TABLE IF NOT EXISTS state (
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO state VALUES(1,0);
+CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY, created TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS order_quote_pdfs (
+ order_id INTEGER PRIMARY KEY REFERENCES orders(id), pdf BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS items (
+ order_id INTEGER REFERENCES orders(id), code TEXT NOT NULL, name TEXT NOT NULL,
+ image TEXT NOT NULL REFERENCES photos(digest), qty INTEGER NOT NULL CHECK(qty>0),
+ PRIMARY KEY(order_id,code)
+);
+"""
+
 
 def tiny_jpeg() -> bytes:
     buffer = BytesIO()

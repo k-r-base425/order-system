@@ -62,7 +62,7 @@
   function documentPhoto(item, photos) {
     const {url,fallback} = photos.get(item.image);
     const img = el('img');
-    img.alt = item.code + ' の商品写真';
+    img.alt = lineLabel(item) + ' の商品写真';
     if (fallback) img.addEventListener('error',() => { img.src = fallback; },{once:true});
     img.src = url;
     return img;
@@ -104,7 +104,7 @@
     const rows = table.createTBody();
     for (const item of [...lines].sort(byCode)) {
       const row = rows.insertRow();
-      row.insertCell().append(el('strong',item.code),el('span',item.name));
+      row.insertCell().append(el('strong',lineLabel(item)),el('span',item.name));
       for (const value of [item.qty,item.unitPrice,item.qty * item.unitPrice]) {
         row.insertCell().textContent = value.toLocaleString('ja-JP');
       }
@@ -131,7 +131,7 @@
       const card = el('figure',undefined,'photo-item');
       const caption = el('figcaption');
       const top = el('div');
-      top.append(el('strong',item.code),el('b',item.qty + ' 点'));
+      top.append(el('strong',lineLabel(item)),el('b',item.qty + ' 点'));
       caption.append(top,el('span',item.name),el('small',date + '　単価 ' + yen(item.unitPrice)),
                      el('small','小計 ' + yen(item.qty * item.unitPrice)));
       card.append(documentPhoto(item,photos),caption);
@@ -175,8 +175,8 @@
     const photos = await documentPhotos(order);
     docActions().append(action('請求書・確定リストをPDF保存／印刷',printDocuments,true),
       action('見積書・注文書へ',() => run(() => showOrder(order))),templateLink());
-    const billed = new Map(order.invoice.items.map(line => [line.code,line]));
-    const lines = pricedItems(order).filter(line => billed.has(line.code)).map(line => ({...line,...billed.get(line.code)}));
+    const billed = new Map(order.invoice.items.map(line => [lineKey(line),line]));
+    const lines = pricedItems(order).filter(line => billed.has(lineKey(line))).map(line => ({...line,...billed.get(lineKey(line))}));
     body.append(financialSheet(order,lines,order.invoice),photoSheet(order,lines,photos,order.invoice));
   }
 
@@ -222,7 +222,7 @@
     for (const line of [...lines].sort(byCode)) {
       const row = el('div',undefined,'invoice-line');
       const copy = el('div',undefined,'item-copy');
-      copy.append(el('strong',line.code),el('small',line.name),el('small','見積 ' + line.qty + ' 点　単価 ' + yen(line.unitPrice)));
+      copy.append(el('strong',lineLabel(line)),el('small',line.name),el('small','見積 ' + line.qty + ' 点　単価 ' + yen(line.unitPrice)));
       const controls = el('div',undefined,'invoice-qty');
       const count = el('output');
       const sub = el('strong');
@@ -230,8 +230,8 @@
       const adjust = delta => { line.qty += delta; render(); updateTotal(); };
       const minus = action('−',() => adjust(-1));
       const plus = action('＋',() => adjust(1));
-      minus.setAttribute('aria-label',line.code + ' の請求点数を減らす');
-      plus.setAttribute('aria-label',line.code + ' の請求点数を増やす');
+      minus.setAttribute('aria-label',lineLabel(line) + ' の請求点数を減らす');
+      plus.setAttribute('aria-label',lineLabel(line) + ' の請求点数を増やす');
       function render() {
         count.value = '入荷 ' + line.qty + ' 点';
         sub.textContent = yen(line.qty * line.unitPrice);
@@ -251,7 +251,7 @@
       event.preventDefault();
       if (!date.input.value || !qtyTotal(lines)) return;
       run(async () => {
-        const items = lines.filter(line => line.qty > 0).map(({code,qty,unitPrice}) => ({code,qty,unitPrice}));
+        const items = lines.filter(line => line.qty > 0).map(({code,size,qty,unitPrice}) => ({code,size,qty,unitPrice}));
         const latest = await saveInvoice(order,{date:date.input.value,...contacts.values(),items});
         await history();
         await showInvoice(latest);

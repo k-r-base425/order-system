@@ -28,7 +28,18 @@ from pricing import assign_price_class, list_price_classes, migrate_price_classe
 ROOT = Path(__file__).resolve().parent
 MAX_IMAGE = 12 * 1024 * 1024
 MAX_BODY = 4 * MAX_IMAGE // 3 + 65536
-SCHEMA = """
+SIZES = ("L", "XL")
+# size の空文字は、サイズ選択を追加する前の下書き・注文（サイズ未指定）。
+DRAFT_COLUMNS = """(
+ code TEXT NOT NULL REFERENCES products(code), qty INTEGER NOT NULL CHECK (qty>0),
+ size TEXT NOT NULL DEFAULT '', PRIMARY KEY(code,size)
+)"""
+ITEMS_COLUMNS = """(
+ order_id INTEGER REFERENCES orders(id), code TEXT NOT NULL, name TEXT NOT NULL,
+ image TEXT NOT NULL REFERENCES photos(digest), qty INTEGER NOT NULL CHECK(qty>0),
+ size TEXT NOT NULL DEFAULT '', PRIMARY KEY(order_id,code,size)
+)"""
+SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS photos (
  digest TEXT PRIMARY KEY, jpeg BLOB NOT NULL
 );
@@ -37,9 +48,7 @@ CREATE TABLE IF NOT EXISTS products (
  name TEXT NOT NULL, image TEXT NOT NULL REFERENCES photos(digest),
  UNIQUE(sleeve,number)
 );
-CREATE TABLE IF NOT EXISTS draft (
- code TEXT PRIMARY KEY REFERENCES products(code), qty INTEGER NOT NULL CHECK (qty>0)
-);
+CREATE TABLE IF NOT EXISTS draft {DRAFT_COLUMNS};
 CREATE TABLE IF NOT EXISTS state (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL
 );
@@ -48,16 +57,24 @@ CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY, created TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS order_quote_pdfs (
  order_id INTEGER PRIMARY KEY REFERENCES orders(id), pdf BLOB NOT NULL
 );
-CREATE TABLE IF NOT EXISTS items (
- order_id INTEGER REFERENCES orders(id), code TEXT NOT NULL, name TEXT NOT NULL,
- image TEXT NOT NULL REFERENCES photos(digest), qty INTEGER NOT NULL CHECK(qty>0),
- PRIMARY KEY(order_id,code)
-);
+CREATE TABLE IF NOT EXISTS items {ITEMS_COLUMNS};
 """
 
 
 class Conflict(ValueError):
     pass
+
+
+def migrate_sizes(con):
+    """旧台帳の下書き・注文明細にサイズ列を足す。既存の行はサイズ未指定のまま残す。"""
+    for table, columns, copied in [("draft", DRAFT_COLUMNS, "code,qty"),
+                                   ("items", ITEMS_COLUMNS, "order_id,code,name,image,qty")]:
+        if "size" in {row[1] for row in con.execute(f"PRAGMA table_info({table})")}:
+            continue
+        con.execute(f"CREATE TABLE {table}_sized {columns}")
+        con.execute(f"INSERT INTO {table}_sized({copied}) SELECT {copied} FROM {table}")
+        con.execute(f"DROP TABLE {table}")
+        con.execute(f"ALTER TABLE {table}_sized RENAME TO {table}")
 
 
 def normalized_photo(raw):
@@ -88,6 +105,7 @@ class Store:
             con.executescript(SCHEMA)
         with self.transaction(True) as con:
             migrate_price_classes(con)
+            migrate_sizes(con)
 
     def connect(self):
         con = sqlite3.connect(self.db, timeout=15)
@@ -143,7 +161,9 @@ class Store:
 
     @staticmethod
     def draft(con):
-        return dict(con.execute("SELECT code,qty FROM draft"))
+        return [dict(row) for row in con.execute(
+            """SELECT code,size,qty FROM draft JOIN products USING(code)
+               ORDER BY sleeve DESC,number,size""")]
 
     @staticmethod
     def revision(con):
@@ -162,17 +182,20 @@ class Store:
                         price_classes=list_price_classes(con))
 
     def update_draft(self, data):
-        qty, code = data.get("qty"), data.get("code")
+        qty, code, size = data.get("qty"), data.get("code"), data.get("size")
         if type(qty) is not int or not 0 <= qty <= 99999:
             raise ValueError("点数は0〜99,999の整数で入力してください。")
+        # サイズ未指定の旧下書きは削除だけを受け付ける。
+        if size not in SIZES and not (size == "" and qty == 0):
+            raise ValueError("サイズを L か XL から選んでください。")
         with self.transaction(True) as con:
             self.check_revision(con, data.get("revision"))
             if not isinstance(code,str) or not con.execute("SELECT 1 FROM products WHERE code=?", (code,)).fetchone():
                 raise ValueError("品番が見つかりません。")
             if qty:
-                con.execute("INSERT OR REPLACE INTO draft VALUES(?,?)", (code, qty))
+                con.execute("INSERT OR REPLACE INTO draft(code,size,qty) VALUES(?,?,?)", (code, size, qty))
             else:
-                con.execute("DELETE FROM draft WHERE code=?", (code,))
+                con.execute("DELETE FROM draft WHERE code=? AND size=?", (code, size))
             con.execute("UPDATE state SET revision=revision+1")
             return dict(revision=self.revision(con), draft=self.draft(con))
 
@@ -199,11 +222,15 @@ class Store:
     def confirm(self, data):
         with self.transaction(True) as con:
             self.check_revision(con, data.get("revision"))
-            if not self.draft(con):
+            draft = self.draft(con)
+            if not draft:
                 raise ValueError("商品を選んでください。")
+            if any(line["size"] not in SIZES for line in draft):
+                raise ValueError("サイズ未指定の商品があります。カートで削除し、サイズを選んで追加し直してください。")
             now = datetime.now().astimezone().isoformat(timespec="minutes")
             order_id = con.execute("INSERT INTO orders(created) VALUES(?)", (now,)).lastrowid
-            con.execute("""INSERT INTO items SELECT ?,d.code,p.name,p.image,d.qty
+            con.execute("""INSERT INTO items(order_id,code,size,name,image,qty)
+                           SELECT ?,d.code,d.size,p.name,p.image,d.qty
                            FROM draft d JOIN products p ON d.code=p.code""", (order_id,))
             con.execute("DELETE FROM draft")
             con.execute("UPDATE state SET revision=revision+1")
@@ -217,8 +244,8 @@ class Store:
             if order is None:
                 raise KeyError()
             items = [dict(row) for row in con.execute(
-                """SELECT code,name,image,qty FROM items WHERE order_id=?
-                   ORDER BY substr(code,1,2) DESC, CAST(substr(code,3) AS INTEGER)""", (order_id,))]
+                """SELECT code,size,name,image,qty FROM items WHERE order_id=?
+                   ORDER BY substr(code,1,2) DESC, CAST(substr(code,3) AS INTEGER), size""", (order_id,))]
             return dict(order, items=items, total=sum(item["qty"] for item in items))
 
     @staticmethod

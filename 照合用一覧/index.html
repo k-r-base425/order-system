@@ -28,6 +28,12 @@ input::placeholder{color:#586a60}
 .filters{display:flex;gap:3px;border:1px solid var(--line);border-radius:10px;background:#e9eee7;padding:3px}
 .filters button{padding:4px 16px;min-height:40px;border:0;border-radius:7px;background:transparent;font-size:14px;font-weight:650}
 .filters button[aria-pressed="true"]{color:#fff;background:var(--deep)}
+.sort{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:650;color:var(--muted);white-space:nowrap}
+.sort select{min-height:46px;border:1px solid var(--line);border-radius:10px;background:#fff;padding:0 10px;font-size:16px;color:inherit}
+.size-chip{font-size:12px;line-height:1.5;font-weight:700;border-radius:4px;padding:1px 6px;color:#fff;background:var(--deep)}
+.unsized{color:#7a3b12}
+.pick-row>span{white-space:nowrap}
+#pick-sizes{width:auto}#pick-sizes button{min-width:72px}
 .results{margin-bottom:10px;font-size:14px;color:var(--muted)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:17px;margin-bottom:48px}
 .card{min-width:0;width:100%;padding:0;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:#fff;text-align:left}
@@ -185,7 +191,9 @@ body:has(dialog[open]){overflow:hidden}
 <label class="searchbox"><input id="search" type="search" placeholder="品番・商品名で検索" aria-label="品番・商品名で検索" autocomplete="off" spellcheck="false"></label>
 <div class="filters" role="group" aria-label="袖丈で絞り込み">
 <button data-filter="all" aria-pressed="true">すべて</button><button data-filter="SS" aria-pressed="false">半袖</button><button data-filter="LS" aria-pressed="false">長袖</button>
-</div></div>
+</div>
+<label class="sort">並び順<select id="sort"><option value="code">品番順</option><option value="band">バンド名順</option></select></label>
+</div>
 <p id="results" class="results" role="status">263 件を表示</p>
 <div id="grid" class="grid"><button type="button" class="card" data-code="SS001" data-price-class="SS" aria-label="SS001 Harley-Davidson（ハーレーダビッドソン） 拡大" aria-haspopup="dialog"><img class="photo" src="images/59ef6fef4ff81e33afef091dd5d0499fbca4c916fc7e9a3c43d875ce8cc56bcb.jpg" alt="" decoding="async"><span class="info"><span class="meta"><span class="code">SS001</span><span class="sleeve">半袖</span></span><span class="name">Harley-Davidson（ハーレーダビッドソン）</span></span></button>
 <button type="button" class="card" data-code="SS002" data-price-class="SS" aria-label="SS002 Red Hot Chili Peppers（レッド・ホット・チリ・ペッパーズ） 拡大" aria-haspopup="dialog"><img class="photo" src="images/8011b5ea77c5d7b0746ca7e87f9013b3a1cfd6c1e27a342b9be223cff4e21909.jpg" alt="" decoding="async"><span class="info"><span class="meta"><span class="code">SS002</span><span class="sleeve">半袖</span></span><span class="name">Red Hot Chili Peppers（レッド・ホット・チリ・ペッパーズ）</span></span></button>
@@ -466,6 +474,9 @@ body:has(dialog[open]){overflow:hidden}
 <dialog id="pick-sheet" aria-labelledby="pick-title">
 <div class="pick-heading"><h2 id="pick-title" tabindex="-1" autofocus>注文数を選ぶ</h2><button class="action" id="pick-close">閉じる</button></div>
 <div class="pick-product"><img id="pick-photo" alt=""><div><div class="meta"><strong class="code" id="pick-code"></strong><span id="pick-sleeve"></span></div><span class="name" id="pick-name"></span></div></div>
+<div class="pick-row"><span>サイズ</span><div class="filters" id="pick-sizes" role="group" aria-label="サイズ">
+<button data-size="L" aria-pressed="true">L</button><button data-size="XL" aria-pressed="false">XL</button>
+</div></div>
 <div class="pick-row"><span>注文数</span><div class="stepper">
 <button class="action" id="pick-minus" aria-label="1点減らす">−</button><output id="pick-qty" aria-label="注文数"></output><button class="action" id="pick-plus" aria-label="1点増やす">＋</button>
 </div></div>
@@ -478,6 +489,7 @@ body:has(dialog[open]){overflow:hidden}
 'use strict';
 const get = s => document.querySelector(s);
 const cards = Array.from(document.querySelectorAll('.card'));
+const cardsByCode = cards.slice();
 const filters = Array.from(document.querySelectorAll('[data-filter]'));
 const search = get('#search');
 const detail = get('#detail');
@@ -506,6 +518,17 @@ for (const button of filters) button.addEventListener('click', () => {
   filterCards();
 });
 search.addEventListener('input', filterCards);
+// 商品名の「（」より前をバンド名として扱う。同じバンド内は品番順のまま（安定ソート）。
+const bandCollator = new Intl.Collator('ja', {numeric: true, sensitivity: 'base'});
+const band = card => card.querySelector('.name').textContent.split('（')[0].trim();
+get('#sort').addEventListener('change', event => {
+  const sorted = event.target.value === 'band'
+    ? cardsByCode.slice().sort((a, b) => bandCollator.compare(band(a), band(b)))
+    : cardsByCode;
+  // 前後の商品への移動も、表示中の並び順に合わせる。
+  cards.splice(0, cards.length, ...sorted);
+  get('#grid').append(...sorted);
+});
 function show(card) {
   selected = card;
   const shown = visible();
@@ -557,7 +580,9 @@ detail.addEventListener('click', e => {
   const pickSheet = get('#pick-sheet');
   const pickOpen = get('#pick-open');
   let pickQty = 1;
+  let pickSize = 'L';
   let previousQty = 0;
+  const sizeButtons = Array.from(document.querySelectorAll('#pick-sizes [data-size]'));
   const products = new Map(cards.map(card => [card.dataset.code, {
     code: card.dataset.code,
     name: card.querySelector('.name').textContent,
@@ -574,31 +599,35 @@ detail.addEventListener('click', e => {
   function database() {
     if (!dbPromise) dbPromise = new Promise((resolve, reject) => {
       // GitHub Pages の同一ドメインにある別アプリとは台帳を共有しない。
-      const open = indexedDB.open('band-shirt-test-orders:' + new URL('.', location.href).pathname, 3);
+      // v4 でカートの行を「品番＋サイズ」で分けた。
+      const open = indexedDB.open('band-shirt-test-orders:' + new URL('.', location.href).pathname, 4);
       open.onupgradeneeded = event => {
         const db = open.result;
         if (event.oldVersion === 0) {
-          db.createObjectStore('draft', {keyPath:'code'});
+          db.createObjectStore('draft', {keyPath:['code','size']});
           db.createObjectStore('orders', {keyPath:'id', autoIncrement:true});
           db.createObjectStore('photos');
           return;
         }
         // 旧カートだけを変換する。確定済みの注文・写真は当時のままにする。
-        const store = open.transaction.objectStore('draft');
-        const request = store.getAll();
+        const request = open.transaction.objectStore('draft').getAll();
         request.onsuccess = () => {
+          // v1・v2 は旧品番。v3 は現在の品番のまま、サイズ未指定にする。
           const mapping = JSON.parse(get('#previous-codes').textContent)[event.oldVersion];
           const merged = new Map();
           for (const line of request.result) {
-            const product = products.get(mapping[line.code]);
+            const size = line.size ?? '';
+            const product = products.get(mapping ? mapping[line.code] : line.code);
             if (!product) {
               open.transaction.abort();
               return;
             }
-            const qty = (merged.get(product.code)?.qty || 0) + line.qty;
-            merged.set(product.code, {...product, qty});
+            const key = product.code + '\n' + size;
+            const qty = (merged.get(key)?.qty || 0) + line.qty;
+            merged.set(key, {...product, size, qty});
           }
-          store.clear();
+          db.deleteObjectStore('draft');
+          const store = db.createObjectStore('draft', {keyPath:['code','size']});
           for (const line of merged.values()) store.put(line);
         };
       };
@@ -640,12 +669,16 @@ detail.addEventListener('click', e => {
   // 単価を持たない旧注文の補完専用。区分表の現在値では補完しない。
   const LEGACY_PRICES = {SS: 2000, LS: 2900};
   function legacyUnitPrice(code) { return LEGACY_PRICES[code.slice(0,2)]; }
-  // 表示用の並び：半袖→長袖、同じ袖は番号の昇順。
+  // 表示用の並び：半袖→長袖、同じ袖は番号の昇順、同じ品番は L→XL。
   function byCode(a, b) {
     const sleeve = code => ({SS:0, LS:1})[code.slice(0,2)] ?? 2;
+    const size = line => ['', 'L', 'XL'].indexOf(line.size ?? '');
     return sleeve(a.code) - sleeve(b.code) || Number(a.code.slice(2)) - Number(b.code.slice(2)) ||
-      (a.code < b.code ? -1 : a.code > b.code ? 1 : 0);
+      (a.code < b.code ? -1 : a.code > b.code ? 1 : 0) || size(a) - size(b);
   }
+  // サイズ追加前の注文・カートは size を持たない。
+  function lineKey(line) { return line.code + '\n' + (line.size ?? ''); }
+  function lineLabel(line) { return line.code + (line.size ? ' ' + line.size : ''); }
   function issueDate(value = new Date()) {
     const date = new Date(value);
     return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
@@ -691,25 +724,27 @@ detail.addEventListener('click', e => {
   function updateBar() {
     get('#cart-bar').textContent = 'カートを確認　' + qtyTotal(draft) + ' 点';
   }
-  async function changeDraft(code, qty, previous) {
+  async function changeDraft(code, size, qty, previous) {
     if (!Number.isInteger(qty) || qty < 0 || qty > 99999) throw new Error('点数は0〜99,999で入力してください。');
+    if (qty && !['L','XL'].includes(size)) throw new Error('サイズを L か XL から選んでください。');
     const db = await database();
     const tx = db.transaction('draft','readwrite');
     const done = completed(tx);
     const store = tx.objectStore('draft');
-    const req = store.get(code);
+    const req = store.get([code,size]);
     req.onsuccess = () => {
       if ((req.result?.qty || 0) !== previous) { tx.abort(); return; }
-      if (qty) store.put({...products.get(code),qty});
-      else store.delete(code);
+      if (qty) store.put({...products.get(code),size,qty});
+      else store.delete([code,size]);
     };
     try { await done; }
     finally { draft = await all('draft'); updateBar(); }
   }
   function configurePick() {
     pickOpen.hidden = view !== 'create';
-    const existing = draft.find(row => row.code === selected.dataset.code);
-    pickOpen.textContent = existing ? '注文数を変更（' + existing.qty + '点）' : '注文数を選ぶ';
+    const existing = draft.filter(row => row.code === selected.dataset.code)
+      .map(row => (row.size || 'サイズ未指定') + ' ' + row.qty + '点');
+    pickOpen.textContent = existing.length ? '注文数を変更（' + existing.join('・') + '）' : '注文数を選ぶ';
   }
   detail.addEventListener('productchange',configurePick);
 
@@ -719,8 +754,19 @@ detail.addEventListener('click', e => {
     get('#pick-minus').disabled = qty <= 1;
     get('#pick-plus').disabled = qty >= 99999;
   }
+  function draftQty(code, size) {
+    return draft.find(row => row.code === code && row.size === size)?.qty || 0;
+  }
+  function setPickSize(size) {
+    pickSize = size;
+    sizeButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.size === size)));
+    previousQty = draftQty(selected.dataset.code, size);
+    setPickQty(previousQty || 1);
+  }
+  sizeButtons.forEach(b => b.onclick = () => setPickSize(b.dataset.size));
   function showPickStep(review) {
     get('#pick-title').textContent = review ? '追加内容の確認' : '注文数を選ぶ';
+    sizeButtons.forEach(b => b.disabled = review && b.dataset.size !== pickSize);
     get('#pick-minus').hidden = get('#pick-plus').hidden = review;
     get('#pick-review').hidden = review;
     get('#pick-back').hidden = get('#pick-save').hidden = !review;
@@ -735,14 +781,13 @@ detail.addEventListener('click', e => {
   pickOpen.onclick = () => {
     const code = selected.dataset.code;
     const product = products.get(code);
-    previousQty = draft.find(row => row.code === code)?.qty || 0;
     get('#pick-photo').src = product.image;
     get('#pick-code').textContent = code;
     get('#pick-name').textContent = product.name;
     get('#pick-sleeve').textContent = get('#detail-sleeve').textContent;
     get('#pick-sleeve').className = get('#detail-sleeve').className;
     get('#pick-error').hidden = true;
-    setPickQty(previousQty || 1);
+    setPickSize(['L','XL'].find(size => draftQty(code, size)) || 'L');
     showPickStep(false);
     pickSheet.showModal();
   };
@@ -754,13 +799,14 @@ detail.addEventListener('click', e => {
   get('#pick-back').onclick = () => { if (!busy) showPickStep(false); };
   get('#pick-save').onclick = () => run(async () => {
     const code = selected.dataset.code;
+    const size = pickSize;
     const save = get('#pick-save');
     save.disabled = true;
     try {
-      await changeDraft(code,pickQty,previousQty);
+      await changeDraft(code,size,pickQty,previousQty);
       pickSheet.close();
       detail.close();
-      notice(code + ' をカートに保存しました。');
+      notice(code + '（' + size + '）をカートに保存しました。');
     } finally {
       save.disabled = false;
       configurePick();
@@ -780,7 +826,9 @@ detail.addEventListener('click', e => {
     const row = el('div',undefined,'order-line');
     const img = el('img'); img.src = src; img.alt = line.code + ' の商品写真';
     const desc = el('div',undefined,'item-copy');
-    desc.append(el('strong',line.code),el('small',line.name));
+    const title = el('strong',line.code + ' ');
+    title.append(line.size ? el('span',line.size,'size-chip') : el('span','（サイズ未指定）','unsized'));
+    desc.append(title,el('small',line.name));
     row.append(img,desc,el('strong',line.qty + ' 点'));
     return row;
   }
@@ -801,8 +849,9 @@ detail.addEventListener('click', e => {
         }
       });
       const remove = action('削除',() => run(async () => {
-        await changeDraft(line.code,0,line.qty); drawCart();
+        await changeDraft(line.code,line.size,0,line.qty); drawCart();
       }));
+      if (!line.size) row.querySelector('.item-copy').append(el('small','削除して、サイズを選んで追加し直してください。','unsized'));
       row.append(edit,remove); body.append(row);
     }
     const total = draft.reduce((sum,line) => sum + line.qty * currentPrice(line.code).unitPrice,0);
@@ -810,6 +859,8 @@ detail.addEventListener('click', e => {
     const contacts = contactFields({});
     body.append(contacts.group);
     body.append(el('p','この端末にテスト注文として保存します。仕入先への送信はありません。','test-note'));
+    const unsized = draft.some(line => !line.size);
+    if (unsized) body.append(el('p','サイズ未指定の商品があります。削除して、サイズを選んで追加し直してください。','form-error'));
     const save = action('テスト注文を確定',() => run(async () => {
       save.disabled = true; save.textContent = '保存中…';
       try {
@@ -818,11 +869,13 @@ detail.addEventListener('click', e => {
         await showOrder(order);
       } finally { save.disabled = false; save.textContent = 'テスト注文を確定'; }
     }),true);
+    save.disabled = unsized;
     body.append(save);
   }
   // 注文時の写真を端末に保存する。画像が差し替わっても履歴は同じ写真を使う。
   async function checkout(lines,contacts) {
     if (!lines.length) throw new Error('商品を選んでください。');
+    if (lines.some(line => !line.size)) throw new Error('サイズ未指定の商品があります。削除して、サイズを選んで追加し直してください。');
     const db = await database();
     const photos = new Map();
     if (location.protocol !== 'file:') {
@@ -921,7 +974,7 @@ detail.addEventListener('click', e => {
   function documentPhoto(item, photos) {
     const {url,fallback} = photos.get(item.image);
     const img = el('img');
-    img.alt = item.code + ' の商品写真';
+    img.alt = lineLabel(item) + ' の商品写真';
     if (fallback) img.addEventListener('error',() => { img.src = fallback; },{once:true});
     img.src = url;
     return img;
@@ -963,7 +1016,7 @@ detail.addEventListener('click', e => {
     const rows = table.createTBody();
     for (const item of [...lines].sort(byCode)) {
       const row = rows.insertRow();
-      row.insertCell().append(el('strong',item.code),el('span',item.name));
+      row.insertCell().append(el('strong',lineLabel(item)),el('span',item.name));
       for (const value of [item.qty,item.unitPrice,item.qty * item.unitPrice]) {
         row.insertCell().textContent = value.toLocaleString('ja-JP');
       }
@@ -990,7 +1043,7 @@ detail.addEventListener('click', e => {
       const card = el('figure',undefined,'photo-item');
       const caption = el('figcaption');
       const top = el('div');
-      top.append(el('strong',item.code),el('b',item.qty + ' 点'));
+      top.append(el('strong',lineLabel(item)),el('b',item.qty + ' 点'));
       caption.append(top,el('span',item.name),el('small',date + '　単価 ' + yen(item.unitPrice)),
                      el('small','小計 ' + yen(item.qty * item.unitPrice)));
       card.append(documentPhoto(item,photos),caption);
@@ -1034,8 +1087,8 @@ detail.addEventListener('click', e => {
     const photos = await documentPhotos(order);
     docActions().append(action('請求書・確定リストをPDF保存／印刷',printDocuments,true),
       action('見積書・注文書へ',() => run(() => showOrder(order))),templateLink());
-    const billed = new Map(order.invoice.items.map(line => [line.code,line]));
-    const lines = pricedItems(order).filter(line => billed.has(line.code)).map(line => ({...line,...billed.get(line.code)}));
+    const billed = new Map(order.invoice.items.map(line => [lineKey(line),line]));
+    const lines = pricedItems(order).filter(line => billed.has(lineKey(line))).map(line => ({...line,...billed.get(lineKey(line))}));
     body.append(financialSheet(order,lines,order.invoice),photoSheet(order,lines,photos,order.invoice));
   }
 
@@ -1081,7 +1134,7 @@ detail.addEventListener('click', e => {
     for (const line of [...lines].sort(byCode)) {
       const row = el('div',undefined,'invoice-line');
       const copy = el('div',undefined,'item-copy');
-      copy.append(el('strong',line.code),el('small',line.name),el('small','見積 ' + line.qty + ' 点　単価 ' + yen(line.unitPrice)));
+      copy.append(el('strong',lineLabel(line)),el('small',line.name),el('small','見積 ' + line.qty + ' 点　単価 ' + yen(line.unitPrice)));
       const controls = el('div',undefined,'invoice-qty');
       const count = el('output');
       const sub = el('strong');
@@ -1089,8 +1142,8 @@ detail.addEventListener('click', e => {
       const adjust = delta => { line.qty += delta; render(); updateTotal(); };
       const minus = action('−',() => adjust(-1));
       const plus = action('＋',() => adjust(1));
-      minus.setAttribute('aria-label',line.code + ' の請求点数を減らす');
-      plus.setAttribute('aria-label',line.code + ' の請求点数を増やす');
+      minus.setAttribute('aria-label',lineLabel(line) + ' の請求点数を減らす');
+      plus.setAttribute('aria-label',lineLabel(line) + ' の請求点数を増やす');
       function render() {
         count.value = '入荷 ' + line.qty + ' 点';
         sub.textContent = yen(line.qty * line.unitPrice);
@@ -1110,7 +1163,7 @@ detail.addEventListener('click', e => {
       event.preventDefault();
       if (!date.input.value || !qtyTotal(lines)) return;
       run(async () => {
-        const items = lines.filter(line => line.qty > 0).map(({code,qty,unitPrice}) => ({code,qty,unitPrice}));
+        const items = lines.filter(line => line.qty > 0).map(({code,size,qty,unitPrice}) => ({code,size,qty,unitPrice}));
         const latest = await saveInvoice(order,{date:date.input.value,...contacts.values(),items});
         await history();
         await showInvoice(latest);

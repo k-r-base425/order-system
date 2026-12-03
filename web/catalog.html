@@ -28,6 +28,12 @@ input::placeholder{color:#586a60}
 .filters{display:flex;gap:3px;border:1px solid var(--line);border-radius:10px;background:#e9eee7;padding:3px}
 .filters button{padding:4px 16px;min-height:40px;border:0;border-radius:7px;background:transparent;font-size:14px;font-weight:650}
 .filters button[aria-pressed="true"]{color:#fff;background:var(--deep)}
+.sort{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:650;color:var(--muted);white-space:nowrap}
+.sort select{min-height:46px;border:1px solid var(--line);border-radius:10px;background:#fff;padding:0 10px;font-size:16px;color:inherit}
+.size-chip{font-size:12px;line-height:1.5;font-weight:700;border-radius:4px;padding:1px 6px;color:#fff;background:var(--deep)}
+.unsized{color:#7a3b12}
+.pick-row>span{white-space:nowrap}
+#pick-sizes{width:auto}#pick-sizes button{min-width:72px}
 .results{margin-bottom:10px;font-size:14px;color:var(--muted)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:17px;margin-bottom:48px}
 .card{min-width:0;width:100%;padding:0;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:#fff;text-align:left}
@@ -185,7 +191,9 @@ body:has(dialog[open]){overflow:hidden}
 <label class="searchbox"><input id="search" type="search" placeholder="品番・商品名で検索" aria-label="品番・商品名で検索" autocomplete="off" spellcheck="false"></label>
 <div class="filters" role="group" aria-label="袖丈で絞り込み">
 <button data-filter="all" aria-pressed="true">すべて</button><button data-filter="SS" aria-pressed="false">半袖</button><button data-filter="LS" aria-pressed="false">長袖</button>
-</div></div>
+</div>
+<label class="sort">並び順<select id="sort"><option value="code">品番順</option><option value="band">バンド名順</option></select></label>
+</div>
 <p id="results" class="results" role="status">%%COUNT%% 件を表示</p>
 <div id="grid" class="grid">%%CARDS%%</div>
 <p id="empty" hidden>該当する商品がありません。品番や袖丈を確認してください。</p>
@@ -204,6 +212,9 @@ body:has(dialog[open]){overflow:hidden}
 <dialog id="pick-sheet" aria-labelledby="pick-title">
 <div class="pick-heading"><h2 id="pick-title" tabindex="-1" autofocus>注文数を選ぶ</h2><button class="action" id="pick-close">閉じる</button></div>
 <div class="pick-product"><img id="pick-photo" alt=""><div><div class="meta"><strong class="code" id="pick-code"></strong><span id="pick-sleeve"></span></div><span class="name" id="pick-name"></span></div></div>
+<div class="pick-row"><span>サイズ</span><div class="filters" id="pick-sizes" role="group" aria-label="サイズ">
+<button data-size="L" aria-pressed="true">L</button><button data-size="XL" aria-pressed="false">XL</button>
+</div></div>
 <div class="pick-row"><span>注文数</span><div class="stepper">
 <button class="action" id="pick-minus" aria-label="1点減らす">−</button><output id="pick-qty" aria-label="注文数"></output><button class="action" id="pick-plus" aria-label="1点増やす">＋</button>
 </div></div>
@@ -216,6 +227,7 @@ body:has(dialog[open]){overflow:hidden}
 'use strict';
 const get = s => document.querySelector(s);
 const cards = Array.from(document.querySelectorAll('.card'));
+const cardsByCode = cards.slice();
 const filters = Array.from(document.querySelectorAll('[data-filter]'));
 const search = get('#search');
 const detail = get('#detail');
@@ -244,6 +256,17 @@ for (const button of filters) button.addEventListener('click', () => {
   filterCards();
 });
 search.addEventListener('input', filterCards);
+// 商品名の「（」より前をバンド名として扱う。同じバンド内は品番順のまま（安定ソート）。
+const bandCollator = new Intl.Collator('ja', {numeric: true, sensitivity: 'base'});
+const band = card => card.querySelector('.name').textContent.split('（')[0].trim();
+get('#sort').addEventListener('change', event => {
+  const sorted = event.target.value === 'band'
+    ? cardsByCode.slice().sort((a, b) => bandCollator.compare(band(a), band(b)))
+    : cardsByCode;
+  // 前後の商品への移動も、表示中の並び順に合わせる。
+  cards.splice(0, cards.length, ...sorted);
+  get('#grid').append(...sorted);
+});
 function show(card) {
   selected = card;
   const shown = visible();

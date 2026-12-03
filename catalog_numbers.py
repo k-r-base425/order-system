@@ -29,8 +29,8 @@ def renumber_reviewed_catalog(con):
         return False
 
     quantities = Counter()
-    for code, qty in con.execute("SELECT code,qty FROM draft"):
-        quantities[prior[code]["新品番"]] += qty
+    for code, size, qty in con.execute("SELECT code,size,qty FROM draft"):
+        quantities[prior[code]["新品番"], size] += qty
     # 注文明細は発行当時の品番・写真を持つ独立したスナップショット。
     con.execute("DELETE FROM draft")
     con.execute("DELETE FROM products")
@@ -47,7 +47,8 @@ def renumber_reviewed_catalog(con):
             con.execute("INSERT OR IGNORE INTO photos VALUES(?,?)", (digest, photo))
         con.execute("INSERT INTO products (code,sleeve,number,name,image) VALUES(?,?,?,?,?)",
                     (code, code[:2], int(code[2:]), row["商品名"], digest))
-    con.executemany("INSERT INTO draft VALUES(?,?)", quantities.items())
+    con.executemany("INSERT INTO draft(code,size,qty) VALUES(?,?,?)",
+                    [(code, size, qty) for (code, size), qty in quantities.items()])
     con.execute("UPDATE state SET revision=revision+1")
     con.execute("PRAGMA user_version=2")
     return True
@@ -62,12 +63,12 @@ def merge_white_nirvana(con):
         return False
 
     draft = Counter()
-    for code, qty in con.execute("SELECT code,qty FROM draft WHERE substr(code,1,2)='SS'"):
+    for code, size, qty in con.execute("SELECT code,size,qty FROM draft WHERE substr(code,1,2)='SS'"):
         if code == "SS042":
             code = "SS004"
         elif int(code[2:]) > 42:
             code = f"SS{int(code[2:]) - 1:03}"
-        draft[code] += qty
+        draft[code, size] += qty
     con.execute("DELETE FROM draft WHERE substr(code,1,2)='SS'")
     con.execute("DELETE FROM products WHERE code='SS042'")
     numbers = con.execute("SELECT number FROM products WHERE sleeve='SS' AND number>42 ORDER BY number").fetchall()
@@ -75,7 +76,8 @@ def merge_white_nirvana(con):
         new = old - 1
         con.execute("UPDATE products SET number=?,code=? WHERE sleeve='SS' AND number=?",
                     (new, f"SS{new:03}", old))
-    con.executemany("INSERT INTO draft VALUES(?,?)", draft.items())
+    con.executemany("INSERT INTO draft(code,size,qty) VALUES(?,?,?)",
+                    [(code, size, qty) for (code, size), qty in draft.items()])
     con.execute("UPDATE state SET revision=revision+1")
     con.execute("PRAGMA user_version=2")
     return True

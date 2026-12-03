@@ -65,7 +65,7 @@ class ExportTest(unittest.TestCase):
 
     def test_no_private_data(self):
         store = make_store(self.tmp / "ledger", ["SS008", "LS075"])
-        revision = store.update_draft({"code": "SS008", "qty": 1, "revision": store.state()["revision"]})["revision"]
+        revision = store.update_draft({"code": "SS008", "size": "L", "qty": 1, "revision": store.state()["revision"]})["revision"]
         store.confirm({"revision": revision})
         with store.transaction(True) as con:
             con.execute("UPDATE items SET name='注文だけの名前ZQX9'")

@@ -12,7 +12,7 @@ from PIL import Image
 import app
 import catalog_numbers
 import pricing
-from tests.helpers import tiny_jpeg
+from tests.helpers import LEGACY_SCHEMA, tiny_jpeg
 
 DEFAULTS = [{"id": "SS", "label": "半袖", "unit_price": 2000},
             {"id": "LS", "label": "長袖", "unit_price": 2900}]
@@ -37,7 +37,7 @@ class MigrationTest(unittest.TestCase):
         photos = {color: colored_jpeg(color) for color in ("red", "green", "blue")}
         digests = {color: hashlib.sha256(jpeg).hexdigest() for color, jpeg in photos.items()}
         with closing(sqlite3.connect(folder / "orders.sqlite3")) as con:
-            con.executescript(app.SCHEMA)
+            con.executescript(LEGACY_SCHEMA)
             with con:
                 con.executemany("INSERT INTO photos VALUES(?,?)",
                                 [(digests[color], jpeg) for color, jpeg in photos.items()])
@@ -92,6 +92,20 @@ class MigrationTest(unittest.TestCase):
         order = store.order(1)
         self.assertEqual([(i["code"], i["qty"]) for i in order["items"]], [("SS001", 2), ("LS001", 1)])
         self.assertTrue(order["has_quote_pdf"])
+
+    def test_legacy_ledger_gets_sizes(self):
+        folder = self.legacy_ledger()
+        with closing(sqlite3.connect(folder / "orders.sqlite3")) as con, con:
+            con.execute("INSERT INTO draft VALUES('SS002',4)")
+        store = app.Store(folder)
+        state = store.state()
+        self.assertEqual(state["draft"], [{"code": "SS002", "size": "", "qty": 4}])
+        self.assertEqual([(i["code"], i["size"], i["qty"]) for i in store.order(1)["items"]],
+                         [("SS001", "", 2), ("LS001", "", 1)])
+        # 移行後も同じ品番をサイズ別に追加でき、再起動で二重に移行しない。
+        store.update_draft({"code": "SS001", "size": "XL", "qty": 1, "revision": state["revision"]})
+        self.assertEqual(app.Store(folder).state()["draft"],
+                         [{"code": "SS001", "size": "XL", "qty": 1}, {"code": "SS002", "size": "", "qty": 4}])
 
     def test_edited_price_survives_restart(self):
         folder = self.legacy_ledger()
